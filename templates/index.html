@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Currency Converter</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<div class="container">
+
+  <!-- CARD 1: MAIN CONVERTER -->
+  <div class="card">
+    <div class="header-row">
+      <h1>💱 Currency Converter</h1>
+      <button class="theme-toggle" onclick="toggleDark()" title="Toggle dark mode">🌙</button>
+    </div>
+
+    <div class="form-group">
+      <label>Amount</label>
+      <input type="number" id="amount" value="1" min="0" step="any" />
+    </div>
+
+    <div class="row">
+      <div class="form-group">
+        <label>From</label>
+        <select id="from_currency">
+          {% for c in currencies %}
+            <option value="{{ c }}" {% if c == 'USD' %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button class="swap-btn" onclick="swapCurrencies()">⇄</button>
+      <div class="form-group">
+        <label>To</label>
+        <select id="to_currency">
+          {% for c in currencies %}
+            <option value="{{ c }}" {% if c == 'INR' %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button class="convert-btn" onclick="convertCurrency()">Convert</button>
+      <button class="fav-btn" onclick="saveFavourite()">☆ Save Pair</button>
+    </div>
+
+    <div class="result" id="result" style="display:none;">
+      <h2 id="result-amount"></h2>
+      <p id="result-rate"></p>
+    </div>
+  </div>
+
+  <!-- CARD 2: FAVOURITE PAIRS -->
+  <div class="card">
+    <div class="header-row">
+      <h2>⭐ Favourite Pairs</h2>
+      <button class="clear-btn" onclick="clearAllFavourites()">Clear All</button>
+    </div>
+    <p class="sub">Click a pair to load it instantly</p>
+    <div id="fav-list" class="fav-list">
+      <p class="empty-msg" id="fav-empty">No favourites yet. Save a pair above!</p>
+    </div>
+  </div>
+
+  <!-- CARD 3: HISTORICAL CHART -->
+  <div class="card">
+    <h2>📈 Historical Exchange Rates</h2>
+    <p class="sub">Track how a currency pair moved over time</p>
+
+    <div class="row" style="margin: 16px 0 10px;">
+      <div class="form-group">
+        <label>From</label>
+        <select id="h_from">
+          {% for c in currencies %}
+            <option value="{{ c }}" {% if c == 'USD' %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="arrow-sep">→</div>
+      <div class="form-group">
+        <label>To</label>
+        <select id="h_to">
+          {% for c in currencies %}
+            <option value="{{ c }}" {% if c == 'INR' %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="tab-group">
+      <button class="tab active" onclick="setDays(7, this)">7D</button>
+      <button class="tab" onclick="setDays(14, this)">14D</button>
+      <button class="tab" onclick="setDays(30, this)">30D</button>
+    </div>
+
+    <button class="convert-btn" style="margin-top:12px;" onclick="loadChart()">Show Chart</button>
+
+    <div id="chart-wrapper" style="display:none; margin-top:20px;">
+      <canvas id="rateChart" height="200"></canvas>
+      <p id="chart-summary"></p>
+    </div>
+  </div>
+
+  <!-- CARD 4: MULTI-CURRENCY COMPARE -->
+  <div class="card">
+    <h2>🌍 Multi-Currency Comparison</h2>
+    <p class="sub">See how your amount converts across major currencies</p>
+
+    <div class="row" style="margin: 16px 0 10px; align-items: flex-end;">
+      <div class="form-group">
+        <label>Amount</label>
+        <input type="number" id="c_amount" value="1" min="0" step="any" />
+      </div>
+      <div class="form-group">
+        <label>From</label>
+        <select id="c_from">
+          {% for c in currencies %}
+            <option value="{{ c }}" {% if c == 'USD' %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <button class="convert-btn" onclick="compareAll()">Compare Now</button>
+
+    <div id="compare-results" style="display:none; margin-top:20px;">
+      <div id="compare-grid" class="compare-grid"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  let selectedDays = 7;
+  let chartInstance = null;
+  let isDark = false;
+
+  // DARK MODE
+  function toggleDark() {
+    isDark = !isDark;
+    applyDark();
+    localStorage.setItem("darkMode", isDark);
+  }
+
+  function applyDark() {
+    document.body.classList.toggle("dark", isDark);
+    document.querySelector(".theme-toggle").textContent = isDark ? "☀️" : "🌙";
+    if (chartInstance) updateChartTheme();
+  }
+
+  function updateChartTheme() {
+    const textColor = isDark ? "#bbb" : "#555";
+    const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)";
+    chartInstance.options.scales.x.ticks.color = textColor;
+    chartInstance.options.scales.y.ticks.color = textColor;
+    chartInstance.options.scales.x.grid = { color: gridColor };
+    chartInstance.options.scales.y.grid = { color: gridColor };
+    chartInstance.update();
+  }
+
+  // MAIN CONVERTER
+  async function convertCurrency() {
+    const amount        = document.getElementById("amount").value;
+    const from_currency = document.getElementById("from_currency").value;
+    const to_currency   = document.getElementById("to_currency").value;
+
+    const res  = await fetch("/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount, from_currency, to_currency })
+    });
+    const data = await res.json();
+
+    document.getElementById("result-amount").textContent =
+      `${data.amount} ${data.from} = ${data.converted} ${data.to}`;
+    document.getElementById("result-rate").textContent =
+      `1 ${data.from} = ${data.rate} ${data.to}`;
+    document.getElementById("result").style.display = "block";
+  }
+
+  function swapCurrencies() {
+    const from = document.getElementById("from_currency");
+    const to   = document.getElementById("to_currency");
+    [from.value, to.value] = [to.value, from.value];
+  }
+
+  // FAVOURITE PAIRS
+  function getFavourites() {
+    return JSON.parse(localStorage.getItem("favPairs") || "[]");
+  }
+
+  function saveFavourites(favs) {
+    localStorage.setItem("favPairs", JSON.stringify(favs));
+  }
+
+  function saveFavourite() {
+    const from = document.getElementById("from_currency").value;
+    const to   = document.getElementById("to_currency").value;
+
+    if (from === to) { alert("From and To currencies must be different!"); return; }
+
+    const favs = getFavourites();
+    const key  = `${from}_${to}`;
+    if (favs.find(f => f.key === key)) { showToast("Already in favourites!"); return; }
+
+    favs.push({ key, from, to });
+    saveFavourites(favs);
+    renderFavourites();
+    showToast(`⭐ ${from} → ${to} saved!`);
+  }
+
+  function removeFavourite(key) {
+    saveFavourites(getFavourites().filter(f => f.key !== key));
+    renderFavourites();
+  }
+
+  function loadFavourite(from, to) {
+    document.getElementById("from_currency").value = from;
+    document.getElementById("to_currency").value   = to;
+    convertCurrency();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showToast(`Loaded ${from} → ${to}`);
+  }
+
+  function clearAllFavourites() {
+    if (!getFavourites().length) return;
+    if (confirm("Clear all favourite pairs?")) { saveFavourites([]); renderFavourites(); }
+  }
+
+  function renderFavourites() {
+    const favs     = getFavourites();
+    const list     = document.getElementById("fav-list");
+    const emptyMsg = document.getElementById("fav-empty");
+    list.querySelectorAll(".fav-chip").forEach(el => el.remove());
+
+    if (!favs.length) { emptyMsg.style.display = "block"; return; }
+    emptyMsg.style.display = "none";
+
+    const flagImgs = {
+      USD:"https://flagcdn.com/32x24/us.png",
+      EUR:"https://flagcdn.com/32x24/eu.png",
+      GBP:"https://flagcdn.com/32x24/gb.png",
+      INR:"https://flagcdn.com/32x24/in.png",
+      JPY:"https://flagcdn.com/32x24/jp.png",
+      AUD:"https://flagcdn.com/32x24/au.png",
+      CAD:"https://flagcdn.com/32x24/ca.png",
+      CHF:"https://flagcdn.com/32x24/ch.png",
+      CNY:"https://flagcdn.com/32x24/cn.png",
+      AED:"https://flagcdn.com/32x24/ae.png",
+      SGD:"https://flagcdn.com/32x24/sg.png",
+      MXN:"https://flagcdn.com/32x24/mx.png",
+      BRL:"https://flagcdn.com/32x24/br.png",
+      KRW:"https://flagcdn.com/32x24/kr.png",
+      HKD:"https://flagcdn.com/32x24/hk.png",
+      NOK:"https://flagcdn.com/32x24/no.png",
+      SEK:"https://flagcdn.com/32x24/se.png",
+      NZD:"https://flagcdn.com/32x24/nz.png",
+      ZAR:"https://flagcdn.com/32x24/za.png",
+      THB:"https://flagcdn.com/32x24/th.png"
+    };
+
+    favs.forEach(({ key, from, to }) => {
+      const chip = document.createElement("div");
+      chip.className = "fav-chip";
+      chip.innerHTML = `
+        <span class="fav-label" onclick="loadFavourite('${from}','${to}')">
+          ${flagImgs[from] ? `<img src="${flagImgs[from]}" width="20" height="15" style="border-radius:2px;vertical-align:middle;">` : ""} ${from}
+          →
+          ${flagImgs[to] ? `<img src="${flagImgs[to]}" width="20" height="15" style="border-radius:2px;vertical-align:middle;">` : ""} ${to}
+        </span>
+        <button class="fav-remove" onclick="removeFavourite('${key}')" title="Remove">✕</button>
+      `;
+      list.appendChild(chip);
+    });
+  }
+
+  // TOAST
+  function showToast(msg) {
+    let toast = document.getElementById("toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "toast";
+      document.body.appendChild(toast);
+    }
+    toast.textContent = msg;
+    toast.classList.add("show");
+    setTimeout(() => toast.classList.remove("show"), 2500);
+  }
+
+  // HISTORICAL CHART
+  function setDays(days, btn) {
+    selectedDays = days;
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    btn.classList.add("active");
+  }
+
+  async function loadChart() {
+    const from_currency = document.getElementById("h_from").value;
+    const to_currency   = document.getElementById("h_to").value;
+    const btn = document.getElementById("chart-wrapper").previousElementSibling;
+    btn.textContent = "Loading...";
+
+    const res  = await fetch("/history", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from_currency, to_currency, days: selectedDays })
+    });
+    const data = await res.json();
+    btn.textContent = "Show Chart";
+
+    document.getElementById("chart-wrapper").style.display = "block";
+    if (chartInstance) chartInstance.destroy();
+
+    const rates   = data.rates;
+    const minRate = Math.min(...rates);
+    const maxRate = Math.max(...rates);
+    const change  = ((rates.at(-1) - rates[0]) / rates[0] * 100).toFixed(2);
+    const trend   = change >= 0 ? "📈" : "📉";
+
+    document.getElementById("chart-summary").textContent =
+      `${trend} ${change >= 0 ? "+" : ""}${change}% over ${selectedDays} days  |  Low: ${minRate}  High: ${maxRate}`;
+
+    const textColor = isDark ? "#bbb" : "#555";
+    const gridColor = isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.06)";
+
+    chartInstance = new Chart(
+      document.getElementById("rateChart").getContext("2d"), {
+      type: "line",
+      data: {
+        labels: data.labels,
+        datasets: [{
+          label: `${from_currency} → ${to_currency}`,
+          data: rates,
+          borderColor: "#6c63ff",
+          backgroundColor: "rgba(108,99,255,0.08)",
+          borderWidth: 2.5,
+          pointRadius: selectedDays <= 7 ? 4 : 2,
+          pointBackgroundColor: "#6c63ff",
+          tension: 0.4,
+          fill: true
+        }]
+      },
+      options: {
+        responsive: true,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: ctx => ` Rate: ${ctx.parsed.y}` } }
+        },
+        scales: {
+          x: { ticks: { maxTicksLimit: 8, font: { size: 11 }, color: textColor }, grid: { color: gridColor } },
+          y: { ticks: { font: { size: 11 }, color: textColor }, grid: { color: gridColor } }
+        }
+      }
+    });
+  }
+
+  // MULTI-CURRENCY COMPARE
+  async function compareAll() {
+    const from_currency = document.getElementById("c_from").value;
+    const amount        = document.getElementById("c_amount").value;
+    const btn           = document.querySelector(".card:last-child .convert-btn");
+    btn.textContent     = "Loading...";
+
+    const res  = await fetch("/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from_currency, amount })
+    });
+    const data = await res.json();
+    btn.textContent = "Compare Now";
+
+    const flags = {
+      EUR:"https://flagcdn.com/32x24/eu.png",
+      GBP:"https://flagcdn.com/32x24/gb.png",
+      INR:"https://flagcdn.com/32x24/in.png",
+      JPY:"https://flagcdn.com/32x24/jp.png",
+      AUD:"https://flagcdn.com/32x24/au.png",
+      CAD:"https://flagcdn.com/32x24/ca.png",
+      CHF:"https://flagcdn.com/32x24/ch.png",
+      CNY:"https://flagcdn.com/32x24/cn.png",
+      AED:"https://flagcdn.com/32x24/ae.png",
+      SGD:"https://flagcdn.com/32x24/sg.png"
+    };
+
+    const grid = document.getElementById("compare-grid");
+    grid.innerHTML = "";
+    data.results.forEach(item => {
+      const card = document.createElement("div");
+      card.className = "compare-card";
+      card.innerHTML = `
+        <div class="compare-flag"><img src="${flags[item.currency] || ''}" width="32" height="24" style="border-radius:3px;"></div>
+        <div class="compare-currency">${item.currency}</div>
+        <div class="compare-value">${item.converted.toLocaleString()}</div>
+        <div class="compare-rate">1 ${data.from} = ${item.rate}</div>
+      `;
+      grid.appendChild(card);
+    });
+    document.getElementById("compare-results").style.display = "block";
+  }
+
+  // INIT
+  window.addEventListener("DOMContentLoaded", () => {
+    isDark = localStorage.getItem("darkMode") === "true";
+    if (isDark) applyDark();
+    renderFavourites();
+  });
+</script>
+</body>
+</html>
